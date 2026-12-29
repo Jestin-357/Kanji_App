@@ -7781,6 +7781,7 @@ LESSONS.push((() => { return {"XS":[["Hayao Miyazaki is a director of Japanese a
   function N3VocabApp({ onExitToRoot }) {
     const [scr, setScr] = useState("books"); const [wi, setWi] = useState(0); const [di, setDi] = useState(0); const [tab, setTab] = useState("w");
     const [ans, setAns] = useState({}); const [chk, setChk] = useState({}); const [warmPick, setWarmPick] = useState(null); const [showKey, setShowKey] = useState(false);
+    const [known, setKnown] = usePersist("n3vocab-known-v1", {});
     const P = { minHeight: "100vh", background: "#EEEFE7", color: "#20232B", fontFamily: "'Zen Kaku Gothic New','Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic','Noto Sans JP',sans-serif", padding: "72px 16px 48px", maxWidth: 860, margin: "0 auto" };
     const C = { background: "#FBFAF5", border: "1px solid #DAD9CE", borderRadius: 16, padding: 16, marginBottom: 12 };
     const VAC = "#3B9B5F";
@@ -7788,14 +7789,92 @@ LESSONS.push((() => { return {"XS":[["Hayao Miyazaki is a director of Japanese a
     const head = (a, b) => h("div", { style: { marginBottom: 16 } }, h("div", { style: { fontFamily: "'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho','Noto Serif JP',serif", fontWeight: 800, fontSize: 28 } }, a), b && h("div", { style: { color: "#5B5D52", marginTop: 4 } }, b));
     const frame = (...kids) => h("div", { style: P }, h(FloatingHomeButton, { onClick: back }), h("div", { style: { marginBottom: 14 } }, h(LangSelect)), ...kids);
     const btn = (on) => ({ padding: "8px 16px", borderRadius: 999, border: "1px solid " + (on ? VAC : "#DAD9CE"), background: on ? VAC : "#FBFAF5", color: on ? "#fff" : "#20232B", cursor: "pointer", fontFamily: "inherit", marginRight: 8, marginBottom: 8 });
-    const wordCard = (it, i) => h("div", { key: i, style: { display: "flex", gap: 12, alignItems: "baseline", padding: "9px 0", borderTop: i ? "1px dashed #DAD9CE" : "none", flexWrap: "wrap" } },
-      h("div", { style: { fontSize: 21, fontWeight: 700, minWidth: 160 } }, h(JP, { s: it[0] })),
-      it[1] && h("div", { style: { fontSize: 13, color: VAC, minWidth: 100 } }, h(JP, { s: it[1] })),
-      it[2] && h("div", { style: { fontSize: 15, color: "#5B5D52", flex: 1, minWidth: 160 } }, h(T, { s: it[2] })));
-    const groups = (gs) => (gs || []).map((g, gi) => h("div", { key: gi, style: C },
-      g[0] ? h("div", { style: { fontWeight: 800, color: VAC, marginBottom: 8, fontSize: 18 } }, h(JP, { s: g[0] }), g[1] && h("span", { style: { fontWeight: 400, fontSize: 13, color: "#5B5D52", marginLeft: 8 } }, h(T, { s: g[1] }))) : null,
-      (g[2] || []).map(wordCard)));
-    const notes = (ns) => (ns || []).map((x, i) => h("div", { key: i, style: { color: "#5B5D52", fontSize: 14, lineHeight: 1.7, marginTop: 6 } }, h(T, { s: x })));
+    const GRID = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 };
+    const RFIX = {
+      "青森方面行き": "青森[あおもり]方面[ほうめん]行[い]き",
+      "東京発横浜行き": "東京[とうきょう]発[はつ]横浜[よこはま]行[い]き",
+      "3センチ〔cm〕幅": "3センチ〔cm〕幅[はば]",
+      "海外旅行": "海外[かいがい]旅行[りょこう]",
+      "運転免許証": "運転[うんてん]免許証[めんきょしょう]",
+      "旅行会社に申し込む": "旅行[りょこう]会社[がいしゃ]に申[もう]し込[こ]む"
+    };
+    const K = /[\u4E00-\u9FFF々〆]/;
+    const rubyStr = (w, r) => {
+      if (!w) return "";
+      if (RFIX[w]) return RFIX[w];
+      if (!r || !K.test(w) || r.indexOf("／") >= 0 || r.indexOf("/") >= 0) return w;
+      const parts = []; let i = 0;
+      while (i < w.length) { const k = K.test(w[i]); let j = i + 1; while (j < w.length && K.test(w[j]) === k) j++; parts.push({ k, s: w.slice(i, j) }); i = j; }
+      const anchors = {}; let endPos = r.length;
+      for (let pi = parts.length - 1; pi >= 0; pi--) {
+        if (parts[pi].k) continue;
+        let core = parts[pi].s;
+        let found = core.length <= endPos ? r.lastIndexOf(core, endPos - core.length) : -1;
+        if (found < 0) {
+          core = core.replace(/[（）()＝⇔・、。「」〔〕\[\]\/＊※〜~]/g, "");
+          found = core && core.length <= endPos ? r.lastIndexOf(core, endPos - core.length) : -1;
+        }
+        if (found >= 0) { anchors[pi] = [found, found + core.length]; endPos = found; }
+      }
+      const out = []; let prev = 0;
+      for (let pi = 0; pi < parts.length; pi++) {
+        const p = parts[pi];
+        if (p.k) {
+          let nx = null; for (let q = pi + 1; q < parts.length; q++) if (anchors[q]) { nx = anchors[q][0]; break; }
+          const kana = r.slice(prev, nx !== null ? nx : r.length);
+          if (kana && /^[\u3040-\u30FFー]+$/.test(kana) && kana.length <= Math.max(4, p.s.length * 3 + 2)) out.push(p.s + "[" + kana + "]");
+          else out.push(p.s);
+          prev = nx !== null ? nx : r.length;
+        } else { if (anchors[pi]) prev = anchors[pi][1]; out.push(p.s); }
+      }
+      return out.join("");
+    };
+
+    if (scr === "books") return frame(head("\u65e5\u672c\u8a9e\u7dcf\u307e\u3068\u3081 N3 \u8a9e\u5f59", h(T, { s: "Nihongo So-Matome N3 \u00b7 Vocabulary" })),
+      h("div", { style: { ...C, display: "flex", gap: 16, alignItems: "center" } }, h("img", { src: VCOVER, alt: "", style: { width: 78, borderRadius: 8, boxShadow: "0 2px 8px #0003" } }),
+        h("div", null, h("div", { style: { fontFamily: "'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho','Noto Serif JP',serif", fontWeight: 800, fontSize: 21 } }, "\u65e5\u672c\u8a9e\u7dcf\u307e\u3068\u3081 N3 \u8a9e\u5f59"),
+          h("div", { style: { color: "#5B5D52", marginTop: 4 } }, "Nihongo So-Matome N3 \u00b7 Vocabulary"),
+          h("div", { style: { color: VAC, marginTop: 8, fontWeight: 700 } }, h(T, { s: "Week 1 (5日目 pending) \u00b7 Week 2 (Days 1\u20134) \u00b7 Weeks 3\u20136 pending" })))),
+      h("div", { style: GRID }, VWEEKS.map((w, i) => w.pending
+        ? h("div", { key: i, style: { ...C, marginBottom: 0, opacity: 0.55, borderLeft: "8px solid #C9C8BC" } },
+          h("div", { style: { color: "#8A8B80", fontWeight: 800 } }, w.n),
+          h("div", { style: { fontWeight: 800, fontSize: 18, color: "#8A8B80" } }, h(T, { s: w.t })),
+          h("div", { style: { color: "#8A8B80", marginTop: 4, fontSize: 13 } }, h(T, { s: w.pending })))
+        : h("button", { key: i, onClick: () => { setWi(i); setScr("days"); }, style: { ...C, marginBottom: 0, textAlign: "left", cursor: "pointer", fontFamily: "inherit", color: "inherit", borderLeft: "8px solid " + VAC } },
+          h("div", { style: { color: VAC, fontWeight: 800 } }, w.n, h("span", { style: { color: "#5B5D52", fontWeight: 400, marginLeft: 8, fontSize: 12 } }, w.pages)),
+          h("div", { style: { fontFamily: "'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho','Noto Serif JP',serif", fontWeight: 800, fontSize: 20, marginTop: 4 } }, h(JP, { s: w.t })),
+          h("div", { style: { color: "#5B5D52", fontSize: 13, marginTop: 2 } }, h(EN, { s: w.e })),
+          h("div", { style: { color: "#5B5D52", fontSize: 12, marginTop: 6 } }, w.days.length + " ", h(T, { s: "sections" }))))));
+
+    const wk = VWEEKS[wi];
+    if (scr === "days") return frame(head(wk.n + " \u00b7 " + wk.t, h(EN, { s: wk.e })),
+      h("div", { style: GRID }, wk.days.map((d, i) => {
+        const sample = (d.g || []).reduce((a, g) => a.concat((g[2] || []).slice(0, 2)), []).slice(0, 3);
+        const pendingOnly = d.pending && !(d.g || d.m || d.pr);
+        return pendingOnly
+          ? h("div", { key: i, style: { ...C, marginBottom: 0, opacity: 0.55, borderLeft: "8px solid #C9C8BC" } },
+            h("div", { style: { color: "#8A8B80", fontWeight: 800 } }, d.n, h("span", { style: { marginLeft: 8, fontWeight: 400 } }, d.pages)),
+            h("div", { style: { fontWeight: 800, fontSize: 18, color: "#8A8B80" } }, h(T, { s: d.t || d.n })),
+            h("div", { style: { color: "#8A8B80", marginTop: 4, fontSize: 13 } }, h(T, { s: d.pending })))
+          : h("button", { key: i, onClick: () => { setDi(i); setTab(d.n === "\u307e\u3068\u3081\u306e\u554f\u984c" ? "p" : "w"); setAns({}); setChk({}); setWarmPick(null); setShowKey(false); setScr("day"); }, style: { ...C, marginBottom: 0, textAlign: "left", cursor: "pointer", fontFamily: "inherit", color: "inherit", borderLeft: "8px solid " + VAC } },
+            h("div", { style: { color: VAC, fontWeight: 800 } }, d.n, h("span", { style: { color: "#5B5D52", fontWeight: 400, marginLeft: 8, fontSize: 12 } }, d.pages)),
+            h("div", { style: { fontFamily: "'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho','Noto Serif JP',serif", fontWeight: 800, fontSize: 19, marginTop: 2 } }, h(JP, { s: d.t || d.n })),
+            d.e && h("div", { style: { color: "#5B5D52", fontSize: 12 } }, h(EN, { s: d.e })),
+            sample.length ? h("div", { style: { fontSize: 15, lineHeight: 2, marginTop: 6, color: "#20232B" } }, sample.map((x, xi) => h(JP, { key: xi, s: rubyStr(x[0], x[1]) + (xi < sample.length - 1 ? "  \u00b7  " : "") }))) : null,
+            d.pending && h("div", { style: { color: "#B23A2E", marginTop: 6, fontSize: 12 } }, h(T, { s: d.pending })));
+      })));
+
+    const d = wk.days[di];
+    const isTest = d.n === "\u307e\u3068\u3081\u306e\u554f\u984c";
+    const tabs = h("div", { style: { marginBottom: 14 } },
+      !isTest && h("button", { style: btn(tab === "w"), onClick: () => setTab("w") }, "\u8a9e\u5f59 ", h(T, { s: "Words" })),
+      h("button", { style: btn(tab === "p"), onClick: () => setTab("p") }, isTest ? ["\u554f\u984c1\u00b73 ", h(T, { s: "Test" })] : ["\u308c\u3093\u3057\u3085\u3046 ", h(T, { s: "Practice" })]));
+
+    const warm = d.warm ? h("div", { style: { ...C, borderLeft: "8px solid #B23A2E" } },
+      h("div", { style: { fontWeight: 800, color: "#B23A2E", marginBottom: 8 } }, "Q. ", h(T, { s: "Warm-up" })),
+      h("div", { style: { fontSize: 20, marginBottom: 8 } }, h(JP, { s: d.warm[0] })),
+      h("div", { style: { display: "flex", flexWrap: "wrap", gap: 8 } }, d.warm[1].map((o, oi) => { const sel = warmPick === oi; return h("button", { key: oi, onClick: () => setWarmPick(oi), style: { padding: "8px 14px", borderRadius: 10, fontSize: 17, fontFamily: "inherit", cursor: "pointer", border: "2px solid " + (sel ? (oi === d.warm[2] ? "#2E9E5B" : "#C0392B") : "#DAD9CE"), background: sel ? (oi === d.warm[2] ? "#E3F5EA" : "#FBE5E2") : "#fff", color: "#20232B" } }, h(JP, { s: o })); })),
+      warmPick !== null && h("div", { style: { marginTop: 8, fontWeight: 800, color: warmPick === d.warm[2] ? "#2E9E5B" : "#C0392B" } }, warmPick === d.warm[2] ? ["\u2713 ", h(T, { s: "Correct" })] : [h(T, { s: "Answer" }), ": ", h(JP, { s: d.warm[1][d.warm[2]] })])) : null;
     const conv = (cs) => (cs || []).length ? h("div", { style: C },
       h("div", { style: { fontWeight: 800, color: VAC, marginBottom: 8 } }, "\u4f1a\u8a71 \u00b7 ", h(T, { s: "Dialogue" })),
       cs.map((x, i) => h("div", { key: i, style: { padding: "8px 0", borderTop: i ? "1px dashed #DAD9CE" : "none" } },
@@ -7803,56 +7882,35 @@ LESSONS.push((() => { return {"XS":[["Hayao Miyazaki is a director of Japanese a
         h("div", { style: { fontSize: 20 } }, h(JP, { s: x[1] })),
         x[2] && h("div", { style: { color: "#5B5D52", fontSize: 14, marginTop: 2 } }, h(T, { s: x[2] }))))) : null;
 
-    if (scr === "books") return frame(head("\u65e5\u672c\u8a9e\u7dcf\u307e\u3068\u3081 N3 \u8a9e\u5f59", h(T, { s: "Nihongo So-Matome N3 \u00b7 Vocabulary \u00b7 Choose a week" })),
-      h("div", { style: { ...C, display: "flex", gap: 16, alignItems: "center" } }, h("img", { src: VCOVER, alt: "", style: { width: 78, borderRadius: 8, boxShadow: "0 2px 8px #0003" } }),
-        h("div", null, h("div", { style: { fontFamily: "'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho','Noto Serif JP',serif", fontWeight: 800, fontSize: 21 } }, "\u65e5\u672c\u8a9e\u7dcf\u307e\u3068\u3081 N3 \u8a9e\u5f59"),
-          h("div", { style: { color: "#5B5D52", marginTop: 4 } }, "Nihongo So-Matome N3 \u00b7 Vocabulary"),
-          h("div", { style: { color: VAC, marginTop: 8, fontWeight: 700 } }, h(T, { s: "Week 1 (5日目 pending) \u00b7 Week 2 (Days 1\u20134) \u00b7 Weeks 3\u20136 pending" })))),
-      VWEEKS.map((w, i) => w.pending
-        ? h("div", { key: i, style: { ...C, opacity: 0.55, borderLeft: "8px solid #C9C8BC" } }, h("div", { style: { color: "#8A8B80", fontWeight: 800 } }, w.n), h("div", { style: { fontWeight: 800, fontSize: 20, color: "#8A8B80" } }, h(T, { s: w.t })), h("div", { style: { color: "#8A8B80", marginTop: 4, fontSize: 14 } }, h(T, { s: w.pending })))
-        : h("button", { key: i, onClick: () => { setWi(i); setScr("days"); }, style: { ...C, display: "block", width: "100%", textAlign: "left", cursor: "pointer", fontFamily: "inherit", color: "inherit", borderLeft: "8px solid " + VAC } },
-          h("div", { style: { color: VAC, fontWeight: 800 } }, w.n, h("span", { style: { color: "#5B5D52", fontWeight: 400, marginLeft: 12, fontSize: 13 } }, w.pages)),
-          h("div", { style: { fontFamily: "'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho','Noto Serif JP',serif", fontWeight: 800, fontSize: 22 } }, h(JP, { s: w.t }), h("small", { style: { fontWeight: 400, color: "#5B5D52", marginLeft: 8 } }, h(EN, { s: w.e }))),
-          h("div", { style: { color: "#5B5D52", fontSize: 13, marginTop: 6 } }, w.days.length + " ", h(T, { s: "sections" })))));
-
-    const wk = VWEEKS[wi];
-    if (scr === "days") return frame(head(wk.n + " \u00b7 " + wk.t, h(EN, { s: wk.e })),
-      wk.days.map((d, i) => d.pending && !(d.g || d.m || d.pr)
-        ? h("div", { key: i, style: { ...C, opacity: 0.55, borderLeft: "8px solid #C9C8BC" } }, h("div", { style: { color: "#8A8B80", fontWeight: 800 } }, d.n, h("span", { style: { marginLeft: 10, fontWeight: 400 } }, d.pages)), h("div", { style: { fontWeight: 800, fontSize: 20, color: "#8A8B80" } }, h(T, { s: d.t || d.n })), h("div", { style: { color: "#8A8B80", marginTop: 4, fontSize: 14 } }, h(T, { s: d.pending })))
-        : h("button", { key: i, onClick: () => { setDi(i); setTab("w"); setAns({}); setChk({}); setWarmPick(null); setShowKey(false); setScr("day"); }, style: { ...C, display: "block", width: "100%", textAlign: "left", cursor: "pointer", fontFamily: "inherit", color: "inherit", borderLeft: "8px solid " + VAC } },
-          h("div", { style: { color: VAC, fontWeight: 800 } }, d.n, h("span", { style: { color: "#5B5D52", fontWeight: 400, marginLeft: 12, fontSize: 13 } }, d.pages)),
-          h("div", { style: { fontFamily: "'Shippori Mincho','Hiragino Mincho ProN','Yu Mincho','Noto Serif JP',serif", fontWeight: 800, fontSize: 21 } }, h(JP, { s: d.t || d.n }), d.e && h("small", { style: { fontWeight: 400, color: "#5B5D52", marginLeft: 8 } }, h(EN, { s: d.e }))),
-          d.pending && h("div", { style: { color: "#B23A2E", marginTop: 6, fontSize: 13 } }, h(T, { s: d.pending })),
-          d.g && h("div", { style: { fontSize: 15, marginTop: 6, color: "#5B5D52" } }, d.g.reduce((a, g) => a.concat((g[2] || []).slice(0, 4).map((x) => x[0])), []).slice(0, 6).join(" \u00b7 ")))));
-
-    const d = wk.days[di];
-    const isTest = d.n === "\u307e\u3068\u3081\u306e\u554f\u984c";
-    const tabs = h("div", { style: { marginBottom: 14 } },
-      !isTest && h("button", { style: btn(tab === "w"), onClick: () => setTab("w") }, "\u304a\u307c\u3048\u307e\u3057\u3087\u3046 ", h(T, { s: "Vocabulary" })),
-      !isTest && h("button", { style: btn(tab === "m"), onClick: () => setTab("m") }, "\u3082\u3063\u3068 ", h(T, { s: "More" })),
-      h("button", { style: btn(tab === "p"), onClick: () => setTab("p") }, isTest ? "\u554f\u984c1\u00b73 " + h(T, { s: "Test" }) : "\u308c\u3093\u3057\u3085\u3046 ", h(T, { s: isTest ? "Test" : "Practice" })));
-    const warm = d.warm ? h("div", { style: { ...C, borderLeft: "8px solid #B23A2E" } },
-      h("div", { style: { fontWeight: 800, color: "#B23A2E", marginBottom: 8 } }, "Q. ", h(T, { s: "Warm-up" })),
-      h("div", { style: { fontSize: 20, marginBottom: 8 } }, h(JP, { s: d.warm[0] })),
-      h("div", { style: { display: "flex", flexWrap: "wrap", gap: 8 } }, d.warm[1].map((o, oi) => { const sel = warmPick === oi; return h("button", { key: oi, onClick: () => setWarmPick(oi), style: { padding: "8px 14px", borderRadius: 10, fontSize: 17, fontFamily: "inherit", cursor: "pointer", border: "2px solid " + (sel ? (oi === d.warm[2] ? "#2E9E5B" : "#C0392B") : "#DAD9CE"), background: sel ? (oi === d.warm[2] ? "#E3F5EA" : "#FBE5E2") : "#fff", color: "#20232B" } }, h(JP, { s: o })); })),
-      warmPick !== null && h("div", { style: { marginTop: 8, fontWeight: 800, color: warmPick === d.warm[2] ? "#2E9E5B" : "#C0392B" } }, warmPick === d.warm[2] ? "\u2713 " + h(T, { s: "Correct" }) : h(T, { s: "Answer" }) + ": " + h(JP, { s: d.warm[1][d.warm[2]] }))) : null;
-
-    if (tab === "w" || tab === "m") {
-      const gs = tab === "w" ? d.g : d.m;
+    if (tab === "w") {
+      const groups = [...(d.g || []), ...(d.m || [])];
+      const allWords = groups.reduce((a, g) => a.concat(g[2] || []), []);
+      const knownCount = allWords.filter((_, i) => known[wi + "-" + di + "-" + i]).length;
       return frame(head(d.n + " \u00b7 " + (d.t || ""), h(EN, { s: d.e || "" })), tabs,
-        tab === "w" && warm,
-        tab === "w" && conv(d.conv),
-        tab === "w" && (d.note ? h("div", { style: C }, notes(d.note)) : null),
-        tab === "m" && (d.warmNote ? h("div", { style: { ...C, borderLeft: "8px solid " + VAC, fontWeight: 700 } }, h(T, { s: d.warmNote })) : null),
-        groups(gs),
+        h("div", { style: { color: "#5B5D52", fontSize: 13, marginBottom: 12 } }, h(T, { s: "Tap a card to mark it known" }), " \u00b7 ", knownCount + " / " + allWords.length + " ", h(T, { s: "known" })),
+        groups.map((g, gi) => h("div", { key: gi, style: { marginBottom: 18 } },
+          g[0] && h("div", { style: { fontWeight: 800, color: VAC, marginBottom: 8, fontSize: 17 } }, h(JP, { s: g[0] }), g[1] && h("span", { style: { fontWeight: 400, fontSize: 12, color: "#5B5D52", marginLeft: 8 } }, h(T, { s: g[1] }))),
+          h("div", { style: GRID }, (g[2] || []).map((x, xi) => {
+            const offset = groups.slice(0, gi).reduce((n, q) => n + (q[2] || []).length, 0) + xi;
+            const k = wi + "-" + di + "-" + offset;
+            const on = !!known[k];
+            const wide = (x[0] || "").length > 36;
+            return h("button", { key: xi, onClick: () => setKnown((m) => { const n = { ...m }; if (n[k]) delete n[k]; else n[k] = 1; return n; }), style: { ...C, marginBottom: 0, textAlign: "left", cursor: "pointer", fontFamily: "inherit", color: "inherit", display: "flex", flexDirection: "column", justifyContent: "space-between", minHeight: 96, gridColumn: wide ? "1 / -1" : undefined, borderLeft: on ? "6px solid " + VAC : "1px solid #DAD9CE", background: on ? "#EAF6EE" : C.background } },
+              h("div", null, h("div", { style: { fontSize: 19, lineHeight: 2.1, fontWeight: 700 } }, h(JP, { s: rubyStr(x[0], x[1]) })),
+                x[2] && h("div", { style: { fontSize: 13, color: "#5B5D52", lineHeight: 1.45, marginTop: 2 } }, h(T, { s: x[2] }))),
+              h("div", { style: { fontSize: 11, color: on ? VAC : "#A9A99E", marginTop: 8, textAlign: "right" } }, on ? ["\u2713 ", h(T, { s: "Known" })] : h(T, { s: "Tap to mark known" })));
+          })))),
         d.pending && h("div", { style: { ...C, background: "#FFF4EC", borderLeft: "8px solid #B23A2E" } }, h(T, { s: d.pending })),
         d.ansRef && h("div", { style: { color: "#5B5D52", fontSize: 13, marginTop: 8 } }, h(T, { s: "\u7b54\u3048\u306f " + d.ansRef })));
     }
+
     const key = (si, i) => wi + "-" + di + "-" + si + "-" + i;
     const done = !!chk[wi + "-" + di];
     let total = 0, ok = 0; (d.pr || []).forEach((sc, si) => sc[2].forEach((it, i) => { total++; if (ans[key(si, i)] === it[2]) ok++; }));
     return frame(head(d.n + " \u00b7 " + (d.t || ""), h(EN, { s: d.e || "" })), tabs,
       d.warmNote && h("div", { style: { ...C, borderLeft: "8px solid " + VAC, fontWeight: 700 } }, h(T, { s: d.warmNote })),
+      warm, conv(d.conv),
+      d.note ? h("div", { style: C }, d.note.map((x, i) => h("div", { key: i, style: { color: "#5B5D52", fontSize: 14, lineHeight: 1.7, marginTop: i ? 6 : 0 } }, h(T, { s: x })))) : null,
       (d.pr || []).map((sc, si) => h("div", { key: si, style: C },
         h("div", { style: { fontWeight: 800, color: VAC, marginBottom: 4, fontSize: 18 } }, h(JP, { s: sc[0] }), sc[1] && h("small", { style: { fontWeight: 400, color: "#5B5D52", marginLeft: 10, fontSize: 13 } }, h(T, { s: sc[1] }))),
         sc[2].map((it, i) => h("div", { key: i, style: { padding: "10px 0", borderTop: "1px dashed #DAD9CE" } },
@@ -7867,7 +7925,7 @@ LESSONS.push((() => { return {"XS":[["Hayao Miyazaki is a director of Japanese a
       d.ansRef && h("div", { style: { color: "#5B5D52", fontSize: 13, marginTop: 8 } }, h(T, { s: "\u7b54\u3048\u306f " + d.ansRef })),
       d.pending && h("div", { style: { ...C, background: "#FFF4EC", borderLeft: "8px solid #B23A2E" } }, h(T, { s: d.pending })));
   }
-  LessonsApp.N3Vocab = N3VocabApp; LessonsApp.VCOVER = VCOVER;
+    LessonsApp.N3Vocab = N3VocabApp; LessonsApp.VCOVER = VCOVER;
 
   LessonsApp.N3Kanji = N3KanjiApp; LessonsApp.KCOVER = KCOVER; LessonsApp.getLang = () => TR.lang; LessonsApp.setLang = setLang;
   LessonsApp.LESSONS = LESSONS; LessonsApp.T = T; LessonsApp.KMean = KMean; LessonsApp.LangSelect = LangSelect;
